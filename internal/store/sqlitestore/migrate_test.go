@@ -3,11 +3,18 @@ package sqlitestore
 import (
 	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/alecthomas/assert/v2"
+	"github.com/jimschubert/mnemonic/internal/store"
 )
+
+func newEntry(id string) *store.Entry {
+	return &store.Entry{ID: id, Content: id, Category: "domain", Scope: "global", Score: 1, Created: time.Now()}
+}
 
 // legacySchema is the pre-versioning layout, which reports user_version 0.
 const legacySchema = `
@@ -105,6 +112,61 @@ func TestMigrate(t *testing.T) {
 				assert.Equal(t, tt.wantRows, countRows(t, backups[0]))
 				assert.Equal(t, tt.wantRows, countRows(t, path))
 			}
+		})
+	}
+}
+
+func TestRestore(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		corrupt     bool
+		wantErr     bool
+		wantCurrent int
+	}{
+		{
+			name:        "restores a valid backup",
+			wantCurrent: 1,
+		},
+		{
+			name:        "rejects a corrupt backup and keeps the live store",
+			corrupt:     true,
+			wantErr:     true,
+			wantCurrent: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			live := filepath.Join(dir, "store.db")
+			src := filepath.Join(dir, "saved.db")
+
+			s, err := New(live, nil)
+			assert.NoError(t, err)
+			assert.NoError(t, s.Upsert(newEntry("one")))
+			assert.NoError(t, s.Close())
+			assert.NoError(t, BackupFile(live, src))
+
+			s, err = New(live, nil)
+			assert.NoError(t, err)
+			assert.NoError(t, s.Upsert(newEntry("two")))
+			assert.NoError(t, s.Close())
+
+			if tt.corrupt {
+				assert.NoError(t, os.WriteFile(src, []byte("not a database"), 0o644))
+			}
+
+			preRestore, err := Restore(src, live, time.Now())
+			if tt.wantErr {
+				assert.Error(t, err)
+				assert.Equal(t, tt.wantCurrent, countRows(t, live))
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tt.wantCurrent, countRows(t, live))
+			assert.Equal(t, 2, countRows(t, preRestore))
 		})
 	}
 }

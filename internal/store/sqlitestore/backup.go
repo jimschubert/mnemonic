@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,4 +67,48 @@ func verifyBackup(path string) (int, error) {
 		return 0, fmt.Errorf("reading backup schema version: %w", err)
 	}
 	return version, nil
+}
+
+// Restore replaces dst with src and returns a backup of dst, when one exists.
+// The caller must ensure nothing has dst open.
+func Restore(src, dst string, now time.Time) (string, error) {
+	if _, err := os.Stat(src); err != nil {
+		return "", fmt.Errorf("reading backup %s: %w", src, err)
+	}
+	version, err := verifyBackup(src)
+	if err != nil {
+		return "", err
+	}
+	if version > schemaVersion {
+		return "", fmt.Errorf("backup schema version %d is newer than supported version %d", version, schemaVersion)
+	}
+
+	var preRestore string
+	if _, err := os.Stat(dst); err == nil {
+		preRestore = BackupPath(dst, "pre-restore", now)
+		if err := BackupFile(dst, preRestore); err != nil {
+			return "", fmt.Errorf("saving current store before restore: %w", err)
+		}
+	}
+
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", fmt.Errorf("reading backup %s: %w", src, err)
+	}
+	tmp := dst + ".restore-tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return "", fmt.Errorf("writing restore file: %w", err)
+	}
+	// remove stale wal files before replacing the store
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(dst + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(tmp)
+			return "", fmt.Errorf("removing %s: %w", dst+suffix, err)
+		}
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("replacing store: %w", err)
+	}
+	return preRestore, nil
 }
