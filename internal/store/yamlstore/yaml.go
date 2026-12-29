@@ -506,7 +506,37 @@ func (s *YAMLStore) persist(scope store.Scope, category string) error {
 	}
 	path := filepath.Join(dir, category+".yaml")
 	s.logger.Debug("persisting category", "scope", scope, "category", category, "path", path)
-	return os.WriteFile(path, b, 0o644)
+	return writeFileAtomic(path, b, 0o644)
+}
+
+// writeFileAtomic writes through a temp sibling so rename replaces the file atomically.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+
+	if _, err = tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err = tmp.Close(); err != nil {
+		return err
+	}
+	// temp files are 0600; restore the requested permissions
+	if err = os.Chmod(tmp.Name(), perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // scopesForQuery resolves which scopes to query.
