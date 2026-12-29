@@ -37,7 +37,7 @@ func TestLinter_Analyze(t *testing.T) {
 			},
 			similar: map[string][]controller.SimilarEntry{
 				"1": {
-					{Entry: store.Entry{ID: "2", Content: "Prefer slog for logging"}, Distance: 0.05},
+					{ID: "2", Content: "Prefer slog for logging", Distance: 0.05},
 				},
 			},
 			threshold: 0.90,
@@ -60,7 +60,7 @@ func TestLinter_Analyze(t *testing.T) {
 				"1": {
 					// distance 0.01 -> similarity 0.99
 					{
-						Entry:    store.Entry{ID: "2", Content: "Always use slog for logging", Tags: []string{"go"}},
+						ID: "2", Content: "Always use slog for logging", Tags: []string{"go"},
 						Distance: 0.01,
 					},
 				},
@@ -85,9 +85,7 @@ func TestLinter_Analyze(t *testing.T) {
 				"1": {
 					// distance 0.01 -> similarity 0.99, but extra tag
 					{
-						Entry: store.Entry{
-							ID: "2", Content: "Always use slog for logging", Tags: []string{"go", "slog"},
-						}, Distance: 0.01,
+						ID: "2", Content: "Always use slog for logging", Tags: []string{"go", "slog"}, Distance: 0.01,
 					},
 				},
 			},
