@@ -96,7 +96,7 @@ func New(path string, logger *slog.Logger, opts ...Option) (*SQLiteStore, error)
 		s.configuredScopes[scope] = struct{}{}
 	}
 
-	if err := s.ensureSchema(); err != nil {
+	if err := s.migrate(path); err != nil {
 		e := fmt.Errorf("initializing sqlite schema: %w", err)
 		if err := db.Close(); err != nil {
 			return nil, errors.Join(e, fmt.Errorf("failed to close sqlite database: %w", err))
@@ -359,29 +359,6 @@ func (s *SQLiteStore) Promote(id string, targetScope store.Scope) error {
 		return fmt.Errorf("entry %q not found", id)
 	}
 
-	return nil
-}
-
-func (s *SQLiteStore) ensureSchema() error {
-	_, err := s.db.Exec(`
-		CREATE TABLE IF NOT EXISTS entries (
-			id TEXT PRIMARY KEY,
-			content TEXT NOT NULL,
-			tags TEXT NOT NULL,
-			category TEXT NOT NULL,
-			scope TEXT NOT NULL,
-			score REAL NOT NULL,
-			hit_count INTEGER NOT NULL,
-			last_hit TIMESTAMP NOT NULL,
-			created TIMESTAMP NOT NULL,
-			source TEXT NOT NULL DEFAULT ''
-		);
-		CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category);
-		CREATE INDEX IF NOT EXISTS idx_entries_scope ON entries(scope);
-	`)
-	if err != nil {
-		return fmt.Errorf("initializing sqlite schema: %w", err)
-	}
 	return nil
 }
 
