@@ -50,7 +50,7 @@ var (
 func confirmCavemanMode(in io.Reader, out io.Writer, mode compact.CavemanMode, timeout time.Duration) error {
 	if _, err := fmt.Fprintf(out,
 		"%s\n%s\n",
-		cavemanWarningStyle.Render(fmt.Sprintf("Caveman mode (%s) is DESTRUCTIVE and can't be undone.", mode)),
+		cavemanWarningStyle.Render(fmt.Sprintf("Caveman mode (%s) is DESTRUCTIVE.", mode)),
 		cavemanNoteStyle.Render("Ensure you have committed your global/project/team memories before continuing."),
 	); err != nil {
 		return fmt.Errorf("writing caveman warning: %w", err)
@@ -241,6 +241,9 @@ func (c *CompactCmd) Run(logger *slog.Logger, conf config.Config) error {
 		logger.Warn("compaction completed with warnings", "failed", progress.failed)
 	}
 	logger.Info("compaction completed", "total", len(entries), "updated", progress.updated, "failed", progress.failed)
+	if progress.updated > 0 {
+		fmt.Printf("to undo: mnemonic store undo %s\n", opID)
+	}
 
 	if isDaemonBackend {
 		return nil
