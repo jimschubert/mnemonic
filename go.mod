@@ -20,7 +20,7 @@ require (
 
 require (
 	charm.land/lipgloss/v2 v2.1.2 // indirect
-	github.com/alecthomas/repr v0.5.2 // indirect
+	github.com/alecthomas/repr v0.5.4 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/bits-and-blooms/bitset v1.30.3 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
