@@ -8,7 +8,7 @@ import (
 )
 
 // schemaVersion comes from PRAGMA user_version; unversioned databases report 0.
-const schemaVersion = 1
+const schemaVersion = 2
 
 // baselineSchema is the v1 layout and is idempotent for legacy databases.
 const baselineSchema = `
@@ -29,7 +29,22 @@ const baselineSchema = `
 	`
 
 // migrations is keyed by target version; keep steps additive for older binaries.
-var migrations = map[int][]string{}
+var migrations = map[int][]string{
+	2: {
+		// before_entry is null for new entries, after_entry is null for deleted ones
+		`CREATE TABLE revisions (
+			seq INTEGER PRIMARY KEY AUTOINCREMENT,
+			op_id TEXT NOT NULL,
+			kind TEXT NOT NULL,
+			entry_id TEXT NOT NULL,
+			created TIMESTAMP NOT NULL,
+			before_entry TEXT,
+			after_entry TEXT
+		)`,
+		`CREATE INDEX idx_revisions_op_id ON revisions(op_id)`,
+		`CREATE INDEX idx_revisions_entry_id ON revisions(entry_id)`,
+	},
+}
 
 // migrate brings the schema to schemaVersion, backing up existing data first.
 func (s *SQLiteStore) migrate(path string) error {

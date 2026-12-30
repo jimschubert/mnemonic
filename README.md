@@ -309,6 +309,9 @@ mnemonic --help
 | `mnemonic store delete <id>`   | Delete an entry by ID                                              |
 | `mnemonic store list-heads`    | List all memory categories with entry counts                       |
 | `mnemonic store reinforce`     | Adjust a memory entry's relevance score                            |
+| `mnemonic store history [id]`  | Show changes to all entries, or full text changes to one entry     |
+| `mnemonic store history purge` | Back up all history, then remove it                                |
+| `mnemonic store undo <op_id>`  | Undo an operation (merge, delete, compact, etc.)                   |
 
 Run `mnemonic <command> --help` for options or subcommands.
 
@@ -358,9 +361,26 @@ mnemonic store get <id>
 mnemonic store delete <id>
 mnemonic store reinforce --id go-error-wrapping --delta 0.1
 
+# See what changed, and undo it
+mnemonic store history
+mnemonic store undo <op_id>
+
 # Stop the daemon
 mnemonic stop
 ```
+
+### History and undo
+
+Adding, deleting, merging, promoting, and compacting entries is recorded, so it can be undone with `mnemonic store undo`.
+Scores and hit counts are not recorded. Undo also restores the score and hits from before the operation.
+
+Undo refuses if an entry has changed since the operation. Use `--force` to undo anyway, which loses the later change.
+
+History keeps the text of deleted entries. If you deleted something sensitive, run `mnemonic store history purge` and
+then delete the backup it writes. Earlier backups may contain it as well.
+
+The SQLite store keeps history in the database. The YAML store keeps it in `.history/` within each scope directory, which
+is ignored by git.
 
 ## Configuration
 

@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 
@@ -72,18 +71,12 @@ func (d *Daemon) handleAdminEntryUpdate(w http.ResponseWriter, r *http.Request) 
 	}
 	entry.ID = entryID
 
-	if saver, ok := d.store.(interface{ Save(*store.Entry) error }); ok {
-		if err := saver.Save(&entry); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	} else if upserter, ok := d.store.(interface{ Upsert(*store.Entry) error }); ok {
-		if err := upserter.Upsert(&entry); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-	} else {
-		http.Error(w, "store does not support updates", http.StatusInternalServerError)
+	op := &store.Op{ID: r.URL.Query().Get("op_id"), Kind: store.OpUpsert, Puts: []*store.Entry{&entry}}
+	if r.URL.Query().Get("kind") == string(store.OpCompact) {
+		op.Kind = store.OpCompact
+	}
+	if err := store.ApplyTo(d.store, op); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -145,52 +138,18 @@ func (d *Daemon) handleAdminMerge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "keep_id and delete_id are required", http.StatusBadRequest)
 		return
 	}
+	if req.KeepID == req.DeleteID {
+		http.Error(w, "keep_id and delete_id must be different", http.StatusBadRequest)
+		return
+	}
 
-	keep, err := d.store.Get(req.KeepID)
+	op, err := store.MergeOp(d.store, req.KeepID, req.DeleteID)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("getting kept entry: %v", err), http.StatusNotFound)
+		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	del, err := d.store.Get(req.DeleteID)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("getting deleted entry: %v", err), http.StatusNotFound)
-		return
-	}
-
-	tagSet := make(map[string]bool, len(keep.Tags))
-	for _, tag := range keep.Tags {
-		tagSet[tag] = true
-	}
-	for _, tag := range del.Tags {
-		if !tagSet[tag] {
-			keep.Tags = append(keep.Tags, tag)
-			tagSet[tag] = true
-		}
-	}
-
-	keep.Score = math.Max(keep.Score, del.Score)
-	keep.HitCount += del.HitCount
-	if del.LastHit.After(keep.LastHit) {
-		keep.LastHit = del.LastHit
-	}
-
-	if updater, ok := d.store.(interface{ Save(*store.Entry) error }); ok {
-		if err := updater.Save(keep); err != nil {
-			http.Error(w, fmt.Sprintf("updating kept entry: %v", err), http.StatusInternalServerError)
-			return
-		}
-	} else if upserter, ok := d.store.(interface{ Upsert(*store.Entry) error }); ok {
-		if err := upserter.Upsert(keep); err != nil {
-			http.Error(w, fmt.Sprintf("updating kept entry: %v", err), http.StatusInternalServerError)
-			return
-		}
-	} else {
-		http.Error(w, "store does not support updates", http.StatusInternalServerError)
-		return
-	}
-
-	if err := d.store.Delete(req.DeleteID); err != nil {
-		http.Error(w, fmt.Sprintf("deleting merged entry: %v", err), http.StatusInternalServerError)
+	if err := store.ApplyTo(d.store, op); err != nil {
+		http.Error(w, fmt.Sprintf("merging entries: %v", err), http.StatusInternalServerError)
 		return
 	}
 
