@@ -48,6 +48,7 @@ type MemoryController struct {
 
 var (
 	_ store.Store      = (*MemoryController)(nil)
+	_ store.Journal    = (*MemoryController)(nil)
 	_ SemanticSearcher = (*MemoryController)(nil)
 )
 
@@ -171,29 +172,68 @@ func (mc *MemoryController) Promote(id string, targetScope store.Scope) error {
 	return mc.store.Promote(id, targetScope)
 }
 
+// Apply writes an op to the store and keeps the vector index in sync when available.
+func (mc *MemoryController) Apply(op *store.Op) error {
+	if err := store.ApplyTo(mc.store, op); err != nil {
+		return err
+	}
+	mc.syncIndex(op)
+	return nil
+}
+
+func (mc *MemoryController) History(id string, limit int) ([]store.Revision, error) {
+	journal, err := mc.journal()
+	if err != nil {
+		return nil, err
+	}
+	return journal.History(id, limit)
+}
+
+func (mc *MemoryController) Undo(opID string, force bool) (*store.Op, error) {
+	journal, err := mc.journal()
+	if err != nil {
+		return nil, err
+	}
+	op, err := journal.Undo(opID, force)
+	if err != nil {
+		return nil, err
+	}
+	mc.syncIndex(op)
+	return op, nil
+}
+
+func (mc *MemoryController) PurgeHistory() (store.PurgeResult, error) {
+	journal, err := mc.journal()
+	if err != nil {
+		return store.PurgeResult{}, err
+	}
+	return journal.PurgeHistory()
+}
+
 // Save persists an entry without controller-level semantic deduplication and keeps the vector index in sync when available.
 func (mc *MemoryController) Save(entry *store.Entry) error {
-	return mc.doUpsert(entry)
+	return mc.put(store.OpUpsert, entry)
 }
 
 func (mc *MemoryController) Upsert(entry *store.Entry) error {
 	if !mc.embedder.Available() {
-		return mc.doUpsert(entry)
+		return mc.put(store.OpUpsert, entry)
 	}
 
 	// find any semantically equivalent existing entry and reuse its ID to avoid duplicates in the index.
 	query := entry.Content
 	vec, err := mc.embedder.EmbedSingle(query)
 	if err != nil {
-		return mc.doUpsert(entry)
+		return mc.put(store.OpUpsert, entry)
 	}
 
 	results, err := mc.indexManager.Search(vec, 3)
 	if err != nil {
 		mc.logger.Warn("index search error during upsert; skipping deduplication", "err", err)
-		return mc.doUpsert(entry)
+		return mc.put(store.OpUpsert, entry)
 	}
 
+	kind := store.OpUpsert
 	entryScope := normalizedScope(entry.Scope)
 	for _, r := range results {
 		// TODO: make duplication threshold configurable?
@@ -217,6 +257,9 @@ func (mc *MemoryController) Upsert(entry *store.Entry) error {
 				continue
 			}
 
+			if entry.ID != existing.ID {
+				kind = store.OpDedup
+			}
 			entry.ID = existing.ID
 			// bump score because it's obviously an important memory
 			entry.Score = existing.Score + 0.1
@@ -233,7 +276,7 @@ func (mc *MemoryController) Upsert(entry *store.Entry) error {
 		}
 	}
 
-	return mc.doUpsert(entry)
+	return mc.put(kind, entry)
 }
 
 func normalizedScope(scope string) string {
@@ -244,12 +287,11 @@ func normalizedScope(scope string) string {
 }
 
 func (mc *MemoryController) Delete(id string) error {
+	// the store's own Delete reports unknown ids, where Apply skips them
 	if err := mc.store.Delete(id); err != nil {
 		return err
 	}
-	if mc.embedder.Available() {
-		mc.indexManager.RemoveFromIndex(id)
-	}
+	mc.syncIndex(&store.Op{Deletes: []string{id}})
 	return nil
 }
 
@@ -389,49 +431,18 @@ func (mc *MemoryController) FindSimilar(id string, threshold float64) ([]Similar
 	return similar, nil
 }
 
-// Merge takes the text of the entry (keepId) and combines other metadata from the other entry (deleteId), then deletes the other entry.
-// Text is only keept from the first (keepId), and fully discarded from the second (deleteId).
-func (mc *MemoryController) Merge(keepId string, deleteId string) error {
-	keep, err := mc.store.Get(keepId)
+// Compact saves a reworded entry. Entries saved with the same opID are undone together.
+func (mc *MemoryController) Compact(opID string, entry *store.Entry) error {
+	return mc.Apply(&store.Op{ID: opID, Kind: store.OpCompact, Puts: []*store.Entry{entry}})
+}
+
+// Merge keeps the text of keepID, combines metadata from both entries, and deletes deleteID.
+func (mc *MemoryController) Merge(keepID string, deleteID string) error {
+	op, err := store.MergeOp(mc.store, keepID, deleteID)
 	if err != nil {
-		return fmt.Errorf("getting first entry %q: %w", keepId, err)
+		return err
 	}
-	del, err := mc.store.Get(deleteId)
-	if err != nil {
-		return fmt.Errorf("getting second entry %q: %w", deleteId, err)
-	}
-
-	tagSet := make(map[string]bool)
-	for _, t := range keep.Tags {
-		tagSet[t] = true
-	}
-	for _, t := range del.Tags {
-		if !tagSet[t] {
-			keep.Tags = append(keep.Tags, t)
-			tagSet[t] = true
-		}
-	}
-
-	keep.Score = math.Max(keep.Score, del.Score)
-	keep.HitCount += del.HitCount
-	if del.LastHit.After(keep.LastHit) {
-		keep.LastHit = del.LastHit
-	}
-
-	// TODO: rather than keeping one content and deleting the other, is there value in merging the text?
-
-	if err := mc.store.Upsert(keep); err != nil {
-		return fmt.Errorf("updating kept entry after merge: %w", err)
-	}
-	if mc.embedder.Available() {
-		mc.indexManager.IndexEntry(keep, mc.embedder.EmbedSingle)
-	}
-
-	if err := mc.store.Delete(deleteId); err != nil {
-		return fmt.Errorf("deleting other entry after merge: %w", err)
-	}
-
-	return nil
+	return mc.Apply(op)
 }
 
 // BuildIndexes builds the index or force rebuilds the entire index from scratch.
@@ -448,15 +459,28 @@ func (mc *MemoryController) BuildIndexes(force bool) error {
 	return mc.indexManager.BuildIndexes(entries, force, mc.embedder.Embed)
 }
 
-func (mc *MemoryController) doUpsert(entry *store.Entry) error {
-	err := mc.store.Upsert(entry)
-	if err != nil {
-		return err
+func (mc *MemoryController) put(kind store.OpKind, entry *store.Entry) error {
+	return mc.Apply(&store.Op{Kind: kind, Puts: []*store.Entry{entry}})
+}
+
+func (mc *MemoryController) syncIndex(op *store.Op) {
+	if !mc.embedder.Available() {
+		return
 	}
-	if mc.embedder.Available() {
+	for _, entry := range op.Puts {
 		mc.indexManager.IndexEntry(entry, mc.embedder.EmbedSingle)
 	}
-	return nil
+	for _, id := range op.Deletes {
+		mc.indexManager.RemoveFromIndex(id)
+	}
+}
+
+func (mc *MemoryController) journal() (store.Journal, error) {
+	journal, ok := mc.store.(store.Journal)
+	if !ok {
+		return nil, errors.New("store does not keep history")
+	}
+	return journal, nil
 }
 
 func (mc *MemoryController) flushLoop() {

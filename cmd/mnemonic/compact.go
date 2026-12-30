@@ -166,6 +166,11 @@ func (c *CompactCmd) Run(logger *slog.Logger, conf config.Config) error {
 		return fmt.Errorf("retrieving entries: %w", err)
 	}
 
+	opID, err := store.NewID()
+	if err != nil {
+		return err
+	}
+
 	processed := 0
 	var firstErr error
 	progress := &compactProgress{
@@ -198,7 +203,7 @@ func (c *CompactCmd) Run(logger *slog.Logger, conf config.Config) error {
 
 		if maybeNew != entry.Content {
 			entry.Content = maybeNew
-			if err := backend.Save(&entry); err != nil {
+			if err := backend.Compact(opID, &entry); err != nil {
 				progress.failed++
 				processed = i + 1
 				if firstErr == nil {

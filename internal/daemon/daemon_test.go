@@ -236,6 +236,18 @@ func TestAdminHandlers_UpdateDeleteAndMerge(t *testing.T) {
 				assert.Contains(t, strings.ToLower(body), "merged")
 			},
 		},
+		{
+			name:       "rejects merging an entry into itself",
+			method:     http.MethodPost,
+			path:       "/api/admin/entries/merge",
+			body:       `{"keep_id":"keep","delete_id":"keep"}`,
+			wantStatus: http.StatusBadRequest,
+			assertFn: func(t *testing.T, store *adminMockStore, body string) {
+				t.Helper()
+				_, ok := store.entries["keep"]
+				assert.True(t, ok)
+			},
+		},
 	}
 
 	for _, tt := range tests {
