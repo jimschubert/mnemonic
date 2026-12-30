@@ -49,6 +49,7 @@ func TestStoreContract(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			runStoreContract(t, tt.factory)
+			runJournalContract(t, tt.factory)
 		})
 	}
 }
@@ -194,6 +195,163 @@ func runStoreContract(t *testing.T, factory storeFactory) {
 		assert.NoError(t, err)
 		assert.Equal(t, "project", moved.Scope)
 	})
+}
+
+// runJournalContract covers what undo restores, and when it refuses.
+func runJournalContract(t *testing.T, factory storeFactory) {
+	t.Helper()
+
+	mergeOp := func() *store.Op {
+		return &store.Op{
+			Kind: store.OpMerge,
+			Puts: []*store.Entry{{
+				ID:       "syntax-1",
+				Content:  "merged",
+				Tags:     []string{"go", "errors", "style"},
+				Category: "syntax",
+				Scope:    "global",
+				Score:    3.0,
+				HitCount: 7,
+				Created:  time.Now(),
+			}},
+			Deletes: []string{"syntax-2"},
+		}
+	}
+	upsertOp := func(id, content string) *store.Op {
+		return &store.Op{
+			Kind: store.OpUpsert,
+			Puts: []*store.Entry{{ID: id, Content: content, Category: "syntax", Scope: "global"}},
+		}
+	}
+
+	tests := []struct {
+		name     string
+		op       *store.Op
+		after    func(t *testing.T, s store.Store)
+		force    bool
+		wantErr  error
+		wantRevs int
+	}{
+		{
+			name:     "merge restores both entries",
+			op:       mergeOp(),
+			wantRevs: 2,
+		},
+		{
+			name:     "new entry is removed",
+			op:       upsertOp("syntax-3", "new"),
+			wantRevs: 1,
+		},
+		{
+			name: "category change moves the entry back",
+			op: &store.Op{
+				Kind: store.OpUpsert,
+				Puts: []*store.Entry{{ID: "avoid-1", Content: "moved", Category: "domain", Scope: "project"}},
+			},
+			wantRevs: 1,
+		},
+		{
+			name: "scoring afterwards is not a conflict",
+			op:   mergeOp(),
+			after: func(t *testing.T, s store.Store) {
+				assert.NoError(t, s.Score("syntax-1", 0.5))
+			},
+			wantRevs: 2,
+		},
+		{
+			name: "later edit is a conflict",
+			op:   mergeOp(),
+			after: func(t *testing.T, s store.Store) {
+				assert.NoError(t, s.Upsert(upsertOp("syntax-1", "edited").Puts[0]))
+			},
+			wantErr:  store.ErrConflict,
+			wantRevs: 2,
+		},
+		{
+			name: "later edit can be forced",
+			op:   mergeOp(),
+			after: func(t *testing.T, s store.Store) {
+				assert.NoError(t, s.Upsert(upsertOp("syntax-1", "edited").Puts[0]))
+			},
+			force:    true,
+			wantRevs: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, cleanup := factory(t)
+			t.Cleanup(cleanup)
+			seedEntries(t, s)
+			journal := s.(store.Journal)
+			before := snapshot(t, s)
+
+			assert.NoError(t, journal.Apply(tt.op))
+			recorded, err := journal.History("", tt.wantRevs)
+			assert.NoError(t, err)
+			for _, rev := range recorded {
+				assert.Equal(t, tt.op.ID, rev.OpID)
+			}
+			if tt.after != nil {
+				tt.after(t, s)
+			}
+			changed := snapshot(t, s)
+
+			undo, err := journal.Undo(tt.op.ID, tt.force)
+			if tt.wantErr != nil {
+				assert.IsError(t, err, tt.wantErr)
+				assert.Equal(t, changed, snapshot(t, s))
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, before, snapshot(t, s))
+
+			// undoing the undo is a redo
+			_, err = journal.Undo(undo.ID, false)
+			assert.NoError(t, err)
+			assert.Equal(t, content(changed), content(snapshot(t, s)))
+		})
+	}
+
+	t.Run("unknown op returns an error", func(t *testing.T) {
+		s, cleanup := factory(t)
+		t.Cleanup(cleanup)
+		_, err := s.(store.Journal).Undo("missing", false)
+		assert.Error(t, err)
+	})
+
+	t.Run("saving an unchanged entry is not recorded", func(t *testing.T) {
+		s, cleanup := factory(t)
+		t.Cleanup(cleanup)
+		seedEntries(t, s)
+		seedEntries(t, s)
+		revs, err := s.(store.Journal).History("", 0)
+		assert.NoError(t, err)
+		assert.Equal(t, 3, len(revs))
+	})
+}
+
+// snapshot normalizes times, which lose their monotonic clock and zone once stored.
+func snapshot(t *testing.T, s store.Store) map[string]store.Entry {
+	t.Helper()
+	entries, err := s.All(nil)
+	assert.NoError(t, err)
+	out := make(map[string]store.Entry, len(entries))
+	for _, e := range entries {
+		e.Created = e.Created.Round(0).UTC()
+		e.LastHit = e.LastHit.Round(0).UTC()
+		out[e.ID] = e
+	}
+	assert.Equal(t, len(entries), len(out))
+	return out
+}
+
+func content(entries map[string]store.Entry) map[string]string {
+	out := make(map[string]string, len(entries))
+	for id, e := range entries {
+		out[id] = e.Scope + "/" + e.Category + ": " + e.Content
+	}
+	return out
 }
 
 func seedEntries(t *testing.T, s store.Store) {

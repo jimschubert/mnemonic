@@ -1,7 +1,6 @@
 package yamlstore
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -228,53 +227,7 @@ func (s *YAMLStore) Query(category string, tags []string) ([]store.Entry, error)
 }
 
 func (s *YAMLStore) Upsert(entry *store.Entry) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !store.IsAllowedCategory(entry.Category) {
-		return fmt.Errorf("category %q is not allowed; must be one of %v", entry.Category, store.AllowedCategories())
-	}
-
-	scope := store.Scope(entry.Scope)
-	if scope == "" {
-		scope = store.ScopeGlobal
-	}
-	files, ok := s.data[scope]
-	if !ok {
-		return fmt.Errorf("scope %q is not configured", scope)
-	}
-
-	if entry.ID == "" {
-		var b [8]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return fmt.Errorf("generating ID: %w", err)
-		}
-		entry.ID = fmt.Sprintf("%x", b)
-	}
-	if entry.Score == 0 {
-		entry.Score = 1.0
-	}
-	if entry.Created.IsZero() {
-		entry.Created = time.Now()
-	}
-
-	category := entry.Category
-	f, ok := files[category]
-	if !ok {
-		f = &file{Version: 1}
-		files[category] = f
-	}
-
-	for i, e := range f.Entries {
-		// update existing entry
-		if e.ID == entry.ID {
-			f.Entries[i] = *entry
-			return s.persist(scope, category)
-		}
-	}
-
-	// add new entry
-	f.Entries = append(f.Entries, *entry)
-	return s.persist(scope, category)
+	return s.Apply(&store.Op{Kind: store.OpUpsert, Puts: []*store.Entry{entry}})
 }
 
 func (s *YAMLStore) Promote(id string, targetScope store.Scope) error {
@@ -283,33 +236,15 @@ func (s *YAMLStore) Promote(id string, targetScope store.Scope) error {
 	if _, ok := s.data[targetScope]; !ok {
 		return fmt.Errorf("target scope %q is not configured", targetScope)
 	}
-	for scope, files := range s.data {
-		if scope == targetScope {
-			continue
-		}
-		for category, f := range files {
-			for i, e := range f.Entries {
-				if e.ID != id {
-					continue
-				}
-				// remove from source scope's category file
-				f.Entries = append(f.Entries[:i], f.Entries[i+1:]...)
-				if err := s.persist(scope, category); err != nil {
-					// failed to persist removal, put back and return error
-					f.Entries = append(f.Entries[:i], append([]store.Entry{e}, f.Entries[i:]...)...)
-					return err
-				}
-				e.Scope = targetScope.String()
-				target := s.data[targetScope]
-				if target[category] == nil {
-					target[category] = &file{Version: 1}
-				}
-				target[category].Entries = append(target[category].Entries, e)
-				return s.persist(targetScope, category)
-			}
-		}
+	entry, err := s.lookup(store.Entry{ID: id})
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("entry %q not found", id)
+	if entry == nil {
+		return fmt.Errorf("entry %q not found", id)
+	}
+	entry.Scope = targetScope.String()
+	return s.apply(&store.Op{Kind: store.OpPromote, Puts: []*store.Entry{entry}})
 }
 
 func (s *YAMLStore) Score(id string, delta float64) error {
@@ -335,17 +270,10 @@ func (s *YAMLStore) Score(id string, delta float64) error {
 func (s *YAMLStore) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for scope, files := range s.data {
-		for category, f := range files {
-			for i, e := range f.Entries {
-				if e.ID == id {
-					f.Entries = append(f.Entries[:i], f.Entries[i+1:]...)
-					return s.persist(scope, category)
-				}
-			}
-		}
+	if _, ok := s.locate(store.Entry{ID: id}); !ok {
+		return fmt.Errorf("entry %q not found", id)
 	}
-	return fmt.Errorf("entry %q not found", id)
+	return s.apply(&store.Op{Kind: store.OpDelete, Deletes: []string{id}})
 }
 
 func (s *YAMLStore) flushLoop() {
@@ -424,6 +352,12 @@ func (s *YAMLStore) loadScope(scope store.Scope, dir string) error {
 		if err != nil {
 			return fmt.Errorf("loading category %q: %w", category, err)
 		}
+		for i := range f.Entries {
+			// hand-written entries may leave this out, and it's needed to write them back to the same place
+			if f.Entries[i].Scope == "" {
+				f.Entries[i].Scope = scope.String()
+			}
+		}
 		s.data[scope][category] = f
 		s.logger.Info("loaded category", "scope", scope, "category", category, "entries", len(f.Entries))
 	}
@@ -440,43 +374,40 @@ func readCategoryFile(path string) (*file, error) {
 	if err := yaml.Unmarshal(b, &f); err != nil {
 		return nil, err
 	}
-	sanitizeFileTags(&f)
+	for i := range f.Entries {
+		f.Entries[i].Tags = sanitizeTags(f.Entries[i].Tags)
+	}
 	return &f, nil
 }
 
-// sanitizeFileTags fixes an issue where an Agent may store a single stringified JSON array or a CSV scalar.
-func sanitizeFileTags(f *file) {
-	for ei := range f.Entries {
-		t := f.Entries[ei].Tags
-		if len(t) == 0 {
-			continue
-		}
-		if len(t) > 1 {
-			// assume it's not a mixture of formats
-			continue
-		}
-		raw := strings.TrimSpace(t[0])
-		if strings.HasPrefix(raw, "[") || strings.Contains(raw, ",") {
-			var j []string
-			if err := json.Unmarshal([]byte(raw), &j); err == nil && len(j) > 0 {
-				f.Entries[ei].Tags = normalizeTagValues(j)
-				continue
-			}
+// sanitizeTags fixes an issue where an Agent may store a single stringified JSON array or a CSV scalar.
+func sanitizeTags(tags []string) []string {
+	// assume it's not a mixture of formats
+	if len(tags) != 1 {
+		return tags
+	}
+	raw := strings.TrimSpace(tags[0])
+	if !strings.HasPrefix(raw, "[") && !strings.Contains(raw, ",") {
+		return tags
+	}
+	var j []string
+	if err := json.Unmarshal([]byte(raw), &j); err == nil && len(j) > 0 {
+		return normalizeTagValues(j)
+	}
 
-			parts := strings.Split(raw, ",")
-			out := make([]string, 0, len(parts))
-			for _, p := range parts {
-				p = strings.TrimSpace(p)
-				p = strings.Trim(p, `"'`)
-				if p != "" {
-					out = append(out, p)
-				}
-			}
-			if len(out) > 0 {
-				f.Entries[ei].Tags = normalizeTagValues(out)
-			}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		p = strings.Trim(p, `"'`)
+		if p != "" {
+			out = append(out, p)
 		}
 	}
+	if len(out) == 0 {
+		return tags
+	}
+	return normalizeTagValues(out)
 }
 
 func normalizeTagValues(values []string) []string {
