@@ -1,7 +1,6 @@
 package sqlitestore
 
 import (
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -51,6 +50,7 @@ func WithConfiguredScopes(scopes []store.Scope) Option {
 type SQLiteStore struct {
 	mu               sync.RWMutex
 	db               *sql.DB
+	path             string
 	logger           *slog.Logger
 	autoHitCounting  bool
 	sqlWeightedSort  bool
@@ -88,6 +88,7 @@ func New(path string, logger *slog.Logger, opts ...Option) (*SQLiteStore, error)
 
 	s := &SQLiteStore{
 		db:               db,
+		path:             path,
 		logger:           logger,
 		autoHitCounting:  o.autoHitCounting,
 		configuredScopes: make(map[store.Scope]struct{}, len(o.configuredScopes)),
@@ -96,7 +97,7 @@ func New(path string, logger *slog.Logger, opts ...Option) (*SQLiteStore, error)
 		s.configuredScopes[scope] = struct{}{}
 	}
 
-	if err := s.ensureSchema(); err != nil {
+	if err := s.migrate(path); err != nil {
 		e := fmt.Errorf("initializing sqlite schema: %w", err)
 		if err := db.Close(); err != nil {
 			return nil, errors.Join(e, fmt.Errorf("failed to close sqlite database: %w", err))
@@ -231,68 +232,7 @@ func (s *SQLiteStore) QueryByCategory(category, query string, topK int, scopes [
 }
 
 func (s *SQLiteStore) Upsert(entry *store.Entry) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if entry == nil {
-		return fmt.Errorf("entry is required")
-	}
-	if !store.IsAllowedCategory(entry.Category) {
-		return fmt.Errorf("category %q is not allowed; must be one of %v", entry.Category, store.AllowedCategories())
-	}
-	if entry.ID == "" {
-		id, err := generateID()
-		if err != nil {
-			return err
-		}
-		entry.ID = id
-	}
-	if entry.Scope == "" {
-		entry.Scope = store.ScopeGlobal.String()
-	}
-	if entry.Score == 0 {
-		entry.Score = 1.0
-	}
-	if entry.Created.IsZero() {
-		entry.Created = time.Now()
-	}
-
-	tags, err := json.Marshal(entry.Tags)
-	if err != nil {
-		return fmt.Errorf("encoding tags for entry %q: %w", entry.ID, err)
-	}
-
-	_, err = s.db.Exec(`
-		INSERT INTO entries (
-			id, content, tags, category, scope, score, hit_count, last_hit, created, source
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id) DO UPDATE SET
-			content = excluded.content,
-			tags = excluded.tags,
-			category = excluded.category,
-			scope = excluded.scope,
-			score = excluded.score,
-			hit_count = excluded.hit_count,
-			last_hit = excluded.last_hit,
-			created = excluded.created,
-			source = excluded.source
-	`,
-		entry.ID,
-		entry.Content,
-		string(tags),
-		entry.Category,
-		entry.Scope,
-		entry.Score,
-		entry.HitCount,
-		entry.LastHit,
-		entry.Created,
-		entry.Source,
-	)
-	if err != nil {
-		return fmt.Errorf("upserting entry %q: %w", entry.ID, err)
-	}
-
-	return nil
+	return s.Apply(&store.Op{Kind: store.OpUpsert, Puts: []*store.Entry{entry}})
 }
 
 func (s *SQLiteStore) Score(id string, delta float64) error {
@@ -326,63 +266,24 @@ func (s *SQLiteStore) Score(id string, delta float64) error {
 }
 
 func (s *SQLiteStore) Delete(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	result, err := s.db.Exec(`DELETE FROM entries WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("deleting entry %q: %w", id, err)
-	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil && rowsAffected <= 0 {
-		return fmt.Errorf("checking delete result for %q: %w", id, err)
-	}
-	if rowsAffected <= 0 {
-		s.logger.Debug("requested entry was not deleted", "id", id)
-	}
-	return nil
+	return s.Apply(&store.Op{Kind: store.OpDelete, Deletes: []string{id}})
 }
 
 func (s *SQLiteStore) Promote(id string, targetScope store.Scope) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	result, err := s.db.Exec(`UPDATE entries SET scope = ? WHERE id = ?`, targetScope.String(), id)
-	if err != nil {
-		return fmt.Errorf("promoting entry %q: %w", id, err)
-	}
-	rowsAffected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("checking promote result for %q: %w", id, err)
-	}
-	if rowsAffected == 0 {
-		return fmt.Errorf("entry %q not found", id)
-	}
-
-	return nil
-}
-
-func (s *SQLiteStore) ensureSchema() error {
-	_, err := s.db.Exec(`
-		CREATE TABLE IF NOT EXISTS entries (
-			id TEXT PRIMARY KEY,
-			content TEXT NOT NULL,
-			tags TEXT NOT NULL,
-			category TEXT NOT NULL,
-			scope TEXT NOT NULL,
-			score REAL NOT NULL,
-			hit_count INTEGER NOT NULL,
-			last_hit TIMESTAMP NOT NULL,
-			created TIMESTAMP NOT NULL,
-			source TEXT NOT NULL DEFAULT ''
-		);
-		CREATE INDEX IF NOT EXISTS idx_entries_category ON entries(category);
-		CREATE INDEX IF NOT EXISTS idx_entries_scope ON entries(scope);
-	`)
-	if err != nil {
-		return fmt.Errorf("initializing sqlite schema: %w", err)
-	}
-	return nil
+	return s.inTx(func(tx *sql.Tx) error {
+		entry, err := getEntry(tx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("entry %q not found", id)
+		}
+		if err != nil {
+			return fmt.Errorf("promoting entry %q: %w", id, err)
+		}
+		entry.Scope = targetScope.String()
+		return applyOp(tx, &store.Op{Kind: store.OpPromote, Puts: []*store.Entry{entry}})
+	})
 }
 
 // entries constructs and executes the SQL query for retrieving entries with optional scopes and categories clauses.
@@ -491,21 +392,11 @@ func (s *SQLiteStore) supportsSQLWeightedSort() bool {
 }
 
 func (s *SQLiteStore) getByID(id string) (*store.Entry, error) {
-	row := s.db.QueryRow(`
-		SELECT id, content, tags, category, scope, score, hit_count, last_hit, created, source
-		FROM entries
-		WHERE id = ?
-	`, id)
-
-	entry, err := scanEntry(row)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("entry %q not found", id)
-		}
-		return nil, err
+	entry, err := getEntry(s.db, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("entry %q not found", id)
 	}
-
-	return &entry, nil
+	return entry, err
 }
 
 func (s *SQLiteStore) markHits(entries []store.Entry) error {
@@ -688,12 +579,4 @@ func sqliteDSN(path string) string {
 		return "file::memory:?_pragma=journal_mode(wal)"
 	}
 	return "file:" + path + "?_pragma=journal_mode(wal)"
-}
-
-func generateID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("generating ID: %w", err)
-	}
-	return fmt.Sprintf("%x", b), nil
 }

@@ -19,6 +19,8 @@ type StoreCmd struct {
 	Delete    DeleteCmd    `cmd:"" help:"Delete an entry from the memory store by ID"`
 	ListHeads ListHeadsCmd `cmd:"" help:"List all memory heads in the store"`
 	Reinforce ReinforceCmd `cmd:"" help:"Reinforce a memory entry to increase its relevance score"`
+	History   HistoryCmd   `cmd:"" help:"Show or purge the history of changes to entries"`
+	Undo      UndoCmd      `cmd:"" help:"Undo an operation from the history"`
 }
 
 //goland:noinspection GoUnhandledErrorResult

@@ -20,12 +20,12 @@ func TestConfirmCavemanMode(t *testing.T) {
 		{
 			name:        "accepts lowercase y",
 			input:       "y\n",
-			wantWarning: "Caveman mode (lite) is DESTRUCTIVE and can't be undone.",
+			wantWarning: "Caveman mode (lite) is DESTRUCTIVE.",
 		},
 		{
 			name:        "accepts yes without newline",
 			input:       "yes",
-			wantWarning: "Caveman mode (lite) is DESTRUCTIVE and can't be undone.",
+			wantWarning: "Caveman mode (lite) is DESTRUCTIVE.",
 		},
 		{
 			name:        "rejects default response",
@@ -117,5 +117,5 @@ func TestConfirmCavemanMode_Timeout(t *testing.T) {
 	err := confirmCavemanMode(reader, &out, compact.CavemanFull, 50*time.Millisecond)
 	assert.Error(t, err)
 	assert.Equal(t, "timed out waiting for caveman confirmation", err.Error())
-	assert.True(t, strings.Contains(out.String(), "Caveman mode (full) is DESTRUCTIVE and can't be undone."))
+	assert.True(t, strings.Contains(out.String(), "Caveman mode (full) is DESTRUCTIVE."))
 }

@@ -1184,3 +1184,47 @@ func TestWeightedScore(t *testing.T) {
 		assert.True(t, store.WeightedScore(high) > store.WeightedScore(low))
 	})
 }
+
+func TestWriteFileAtomic(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		existing string
+		data     string
+		want     string
+	}{
+		{
+			name: "creates new file",
+			data: "entries: []\n",
+			want: "entries: []\n",
+		},
+		{
+			name:     "replaces existing file",
+			existing: "old",
+			data:     "new",
+			want:     "new",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "domain.yaml")
+			if tt.existing != "" {
+				assert.NoError(t, os.WriteFile(path, []byte(tt.existing), 0o644))
+			}
+
+			assert.NoError(t, writeFileAtomic(path, []byte(tt.data), 0o644))
+
+			got, err := os.ReadFile(path)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+
+			// no temp files should remain
+			entries, err := os.ReadDir(dir)
+			assert.NoError(t, err)
+			assert.Equal(t, 1, len(entries))
+		})
+	}
+}

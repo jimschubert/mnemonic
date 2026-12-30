@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 	"github.com/jimschubert/mnemonic/internal/compact"
 	"github.com/jimschubert/mnemonic/internal/config"
 	"github.com/jimschubert/mnemonic/internal/controller"
@@ -50,7 +50,7 @@ var (
 func confirmCavemanMode(in io.Reader, out io.Writer, mode compact.CavemanMode, timeout time.Duration) error {
 	if _, err := fmt.Fprintf(out,
 		"%s\n%s\n",
-		cavemanWarningStyle.Render(fmt.Sprintf("Caveman mode (%s) is DESTRUCTIVE and can't be undone.", mode)),
+		cavemanWarningStyle.Render(fmt.Sprintf("Caveman mode (%s) is DESTRUCTIVE.", mode)),
 		cavemanNoteStyle.Render("Ensure you have committed your global/project/team memories before continuing."),
 	); err != nil {
 		return fmt.Errorf("writing caveman warning: %w", err)
@@ -166,6 +166,11 @@ func (c *CompactCmd) Run(logger *slog.Logger, conf config.Config) error {
 		return fmt.Errorf("retrieving entries: %w", err)
 	}
 
+	opID, err := store.NewID()
+	if err != nil {
+		return err
+	}
+
 	processed := 0
 	var firstErr error
 	progress := &compactProgress{
@@ -198,7 +203,7 @@ func (c *CompactCmd) Run(logger *slog.Logger, conf config.Config) error {
 
 		if maybeNew != entry.Content {
 			entry.Content = maybeNew
-			if err := backend.Save(&entry); err != nil {
+			if err := backend.Compact(opID, &entry); err != nil {
 				progress.failed++
 				processed = i + 1
 				if firstErr == nil {
@@ -236,6 +241,9 @@ func (c *CompactCmd) Run(logger *slog.Logger, conf config.Config) error {
 		logger.Warn("compaction completed with warnings", "failed", progress.failed)
 	}
 	logger.Info("compaction completed", "total", len(entries), "updated", progress.updated, "failed", progress.failed)
+	if progress.updated > 0 {
+		fmt.Printf("to undo: mnemonic store undo %s\n", opID)
+	}
 
 	if isDaemonBackend {
 		return nil

@@ -20,7 +20,7 @@ type entryStoreBackend interface {
 	All(scopes []store.Scope) ([]store.Entry, error)
 	Get(id string) (*store.Entry, error)
 	ListHeads(scopes []store.Scope) ([]store.HeadInfo, error)
-	Save(entry *store.Entry) error
+	Compact(opID string, entry *store.Entry) error
 	Delete(id string) error
 	Merge(keepID, deleteID string) error
 	Close() error
@@ -30,8 +30,8 @@ type daemonEntryStoreBackend struct {
 	client *daemonAdminClient
 }
 
-func (m daemonEntryStoreBackend) Save(entry *store.Entry) error {
-	return m.client.save(entry)
+func (m daemonEntryStoreBackend) Compact(opID string, entry *store.Entry) error {
+	return m.client.compact(opID, entry)
 }
 
 func (m daemonEntryStoreBackend) All(scopes []store.Scope) ([]store.Entry, error) {
@@ -76,14 +76,16 @@ func newDaemonAdminClient(conf config.Config) *daemonAdminClient {
 	}
 }
 
-func (c *daemonAdminClient) save(entry *store.Entry) error {
+func (c *daemonAdminClient) compact(opID string, entry *store.Entry) error {
 	if entry == nil {
 		return fmt.Errorf("entry is required")
 	}
 	if entry.ID == "" {
 		return fmt.Errorf("entry id is required")
 	}
-	return c.doJSON(http.MethodPut, "/api/admin/entries/"+url.PathEscape(entry.ID), entry, nil)
+	q := url.Values{"kind": {string(store.OpCompact)}, "op_id": {opID}}
+	u := url.URL{Scheme: "http", Host: "unix", Path: "/api/admin/entries/" + entry.ID, RawQuery: q.Encode()}
+	return c.doJSON(http.MethodPut, u.String(), entry, nil)
 }
 
 func (c *daemonAdminClient) entries(scopes []store.Scope) ([]store.Entry, error) {

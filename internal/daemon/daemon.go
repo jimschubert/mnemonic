@@ -73,6 +73,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	mux.HandleFunc("DELETE /api/admin/entries/{id}", d.handleAdminEntryDelete)
 	mux.HandleFunc("GET /api/admin/heads", d.handleAdminHeads)
 	mux.HandleFunc("POST /api/admin/entries/merge", d.handleAdminMerge)
+	d.registerHistory(mux)
 	mux.Handle("/mcp", mcp.NewStreamableHTTPHandler(
 		func(_ *http.Request) *mcp.Server { return d.mcpServer },
 		nil,
