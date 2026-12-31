@@ -122,9 +122,14 @@ jobs:
         run: |
           go mod download
           # this logic should mirror script/build-vec1-dylib.sh from the repo root.
-          MOD_DIR="$(go list -m -f '{{.Dir}}' github.com/ncruces/go-sqlite3-wasm/v2)"
+          MOD_DIR="$(go list -m -f '{{.Dir}}' github.com/ncruces/go-sqlite3-wasm/v6)"
           BUILD_SH="${MOD_DIR}/vec1/build/build.sh"
-          RAW_URL="$(grep 'sqlite.org/vec1/raw/' "$BUILD_SH" | sed -E 's/.*"(https:\/\/sqlite\.org\/vec1\/raw\/[^"]+)".*/\1/')"
+          GITHUB_TAG="$(grep -m1 '^GITHUB_TAG=' "$BUILD_SH" | cut -d'"' -f2)"
+          if [ -n "$GITHUB_TAG" ]; then
+            RAW_URL="${GITHUB_TAG}/ext/vec1/vec1.c"
+          else
+            RAW_URL="$(grep 'sqlite.org/vec1/raw/' "$BUILD_SH" | sed -E 's/.*"(https:\/\/sqlite\.org\/vec1\/raw\/[^"]+)".*/\1/')"
+          fi
           if [ -z "$RAW_URL" ]; then echo "::error::Could not extract vec1.c URL from ${BUILD_SH}"; exit 1; fi
           echo "url=${RAW_URL}" >> "$GITHUB_OUTPUT"
 

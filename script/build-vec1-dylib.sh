@@ -15,7 +15,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist/vec1"
 mkdir -p "$OUT_DIR"
 
-MOD_DIR="$(cd "$ROOT_DIR" && go list -m -f '{{.Dir}}' github.com/ncruces/go-sqlite3-wasm/v2)"
+MOD_DIR="$(cd "$ROOT_DIR" && go list -m -f '{{.Dir}}' github.com/ncruces/go-sqlite3-wasm/v6)"
 BUILD_SH="${MOD_DIR}/vec1/build/build.sh"
 
 if [[ ! -f "$BUILD_SH" ]]; then
@@ -23,7 +23,12 @@ if [[ ! -f "$BUILD_SH" ]]; then
 	exit 1
 fi
 
-RAW_URL="$(head -n 120 "$BUILD_SH" | grep 'sqlite.org/vec1/raw/' | sed -E 's/.*"(https:\/\/sqlite\.org\/vec1\/raw\/[^"]+)".*/\1/')"
+GITHUB_TAG="$(grep -m1 '^GITHUB_TAG=' "$BUILD_SH" | cut -d'"' -f2)"
+if [[ -n "$GITHUB_TAG" ]]; then
+	RAW_URL="${GITHUB_TAG}/ext/vec1/vec1.c"
+else
+	RAW_URL="$(head -n 120 "$BUILD_SH" | grep 'sqlite.org/vec1/raw/' | sed -E 's/.*"(https:\/\/sqlite\.org\/vec1\/raw\/[^"]+)".*/\1/')"
+fi
 
 if [[ -z "$RAW_URL" ]]; then
 	echo "could not extract vec1 source url from $BUILD_SH" >&2
