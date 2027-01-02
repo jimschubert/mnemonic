@@ -1,0 +1,149 @@
+<!--
+  ~ Copyright 2027 Jim Schubert
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~      http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Mnemonic is an attention-based MCP memory controller for LLM coding agents.">
+  <title>Mnemonic</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100">
+  <main class="flex min-h-screen items-center px-6 py-16">
+    <div class="mx-auto w-full max-w-5xl">
+      <div class="grid items-center gap-10 md:grid-cols-[1.4fr_1fr]">
+        <div>
+          <p class="mb-4 text-sm font-semibold uppercase tracking-widest text-sky-400">Attention-based MCP memory</p>
+          <h1 class="text-5xl font-bold tracking-tight sm:text-6xl">Mnemonic</h1>
+          <p class="mt-5 max-w-xl text-lg text-slate-300">
+            Turn project guidance, lessons learned, and architectural decisions into a shared memory layer
+            that coding agents can query through MCP.
+          </p>
+          <div class="mt-8 flex flex-col gap-3 sm:flex-row">
+            <a class="rounded-lg bg-sky-500 px-5 py-3 text-center font-semibold whitespace-nowrap text-slate-950 transition hover:bg-sky-400"
+               href="https://github.com/jimschubert/mnemonic">View on GitHub</a>
+            <a class="rounded-lg border border-slate-700 px-5 py-3 text-center font-semibold whitespace-nowrap transition hover:border-slate-500 hover:bg-slate-900"
+               href="https://github.com/jimschubert/mnemonic/releases">Releases</a>
+            <a class="rounded-lg border border-slate-700 px-5 py-3 text-center font-semibold whitespace-nowrap transition hover:border-slate-500 hover:bg-slate-900"
+               href="https://github.com/jimschubert/mnemonic#quick-start">Quick start</a>
+          </div>
+        </div>
+        <aside class="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-center shadow-2xl shadow-sky-950/20">
+          <h2 class="text-xs font-semibold uppercase tracking-widest text-slate-400">Code quality</h2>
+          <a class="mt-4 inline-block" href="https://github.com/jimschubert/mnemonic">
+            <img alt="Go Report Card grade"
+                 src="https://img.shields.io/endpoint?url=https://jimschubert.github.io/mnemonic/badge.json">
+          </a>
+          <pre role="region" aria-label="Install command" tabindex="0"
+               class="mt-6 overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-4 text-left text-sm text-sky-300"><code>go install github.com/jimschubert/mnemonic/cmd/mnemonic@latest</code></pre>
+          <p class="mt-4 text-sm text-slate-400">
+            Start an MCP stdio bridge with <code class="text-sky-300">mnemonic stdio</code>,
+            or run the HTTP server with <code class="text-sky-300">mnemonic server</code>.
+          </p>
+        </aside>
+      </div>
+      <div class="mt-10 grid gap-6 md:grid-cols-2">
+        <section class="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl shadow-sky-950/20">
+          <h2 class="text-xs font-semibold uppercase tracking-widest text-slate-400">Why attention-based</h2>
+          <p class="mt-2 text-sm text-slate-300">
+            Agents retrieve task-relevant memories instead of loading monolithic instruction files.
+            Entries are ranked by usage and recency, so low-value memories naturally fade.
+          </p>
+          <dl class="mt-4 space-y-2.5 text-sm">
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[6.5rem_1fr] sm:gap-3">
+              <dt class="font-medium text-sky-300">Task</dt>
+              <dd class="text-slate-300">The agent's current task</dd>
+            </div>
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[6.5rem_1fr] sm:gap-3">
+              <dt class="font-medium text-sky-300">Match</dt>
+              <dd class="text-slate-300">Tags and optional embeddings</dd>
+            </div>
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[6.5rem_1fr] sm:gap-3">
+              <dt class="font-medium text-sky-300">Memory</dt>
+              <dd class="text-slate-300">Relevant content for the agent's context</dd>
+            </div>
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[6.5rem_1fr] sm:gap-3">
+              <dt class="font-medium text-sky-300">Categories</dt>
+              <dd class="text-slate-300"><code class="text-sky-300">avoidance</code>, <code class="text-sky-300">security</code>, and other attention heads</dd>
+            </div>
+          </dl>
+        </section>
+        <section class="rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl shadow-sky-950/20">
+          <h2 class="text-xs font-semibold uppercase tracking-widest text-slate-400">MCP tools</h2>
+          <p class="mt-2 text-sm text-slate-300">
+            Four MCP tools to configure <code class="text-sky-300">global</code>, <code class="text-sky-300">project</code>, and <code class="text-sky-300">team</code> scopes:
+          </p>
+          <dl class="mt-4 space-y-2.5 text-sm">
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt><code class="text-sky-300">mnemonic_query</code></dt>
+              <dd class="text-slate-300">Retrieve memories for a task</dd>
+            </div>
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt><code class="text-sky-300">mnemonic_add</code></dt>
+              <dd class="text-slate-300">Store a new lesson or decision</dd>
+            </div>
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt><code class="text-sky-300">mnemonic_reinforce</code></dt>
+              <dd class="text-slate-300">Boost useful entries or demote noise</dd>
+            </div>
+            <div class="grid gap-1 border-t border-slate-800/80 pt-2.5 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt><code class="text-sky-300">mnemonic_list_heads</code></dt>
+              <dd class="text-slate-300">List categories and entry counts</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+      <section class="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl shadow-sky-950/20">
+        <div class="mb-5">
+          <h2 class="text-xs font-semibold uppercase tracking-widest text-slate-400">System prompt</h2>
+          <p class="mt-2 text-sm text-slate-300">Add a memory instruction to the coding agent's system prompt:</p>
+        </div>
+        <pre role="region" aria-label="Sample system prompt" tabindex="0"
+             class="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-5 text-sm leading-relaxed text-sky-300"><code>## Memory
+
+Before starting a task, call mnemonic_query with a description of the work.
+Always query avoidance and security first.
+
+Use project scope by default. If the user says "remember this", call mnemonic_add.
+Use mnemonic_reinforce regularly with +0.1 for confirmed patterns and -0.2 for rejected ones.</code></pre>
+        <div class="mt-8 mb-5">
+          <h2 id="mcp-config-heading" class="text-xs font-semibold uppercase tracking-widest text-slate-400">MCP configuration</h2>
+          <p class="mt-2 text-sm text-slate-300">
+            For MCP clients using stdio, configure the provider something like this (some providers differ):
+          </p>
+        </div>
+        <pre role="region" aria-labelledby="mcp-config-heading" tabindex="0"
+             class="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-5 text-sm leading-relaxed text-sky-300"><code>{
+  "mcpServers": {
+    "mnemonic": {
+      "type": "stdio",
+      "command": "mnemonic",
+      "tools": [
+        "*"
+      ],
+      "args": [
+        "stdio"
+      ]
+    }
+  }
+}</code></pre>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,4 +1,4 @@
-# Copyright 2020-2026 Jim Schubert
+# Copyright 2020-2027 Jim Schubert
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -40,3 +40,49 @@ jobs:
     with:
       golangci-lint-version: 'v2.15.0'
     secrets: inherit
+
+  badge:
+    name: Publish badge and project page
+    needs: build
+    if: github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prepare project page assets
+        run: |
+          mkdir -p public
+          cp docs/index.html public/index.html
+
+      - name: Grade repository
+        uses: jimschubert/goreportcard@v0
+        with:
+          dir: .
+          threshold: '0'
+          no_error: 'true'
+          badge_file: public/badge.json
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

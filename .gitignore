@@ -2,6 +2,7 @@
 mnemonic
 .mnemonic/
 /dist/
+/public/
 .github/CHANGELOG.md
 .github/copilot-instructions.md
 
