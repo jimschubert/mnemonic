@@ -182,7 +182,7 @@ jobs:
           path: dist/vec1
 
       - name: attest vec1 binaries
-        uses: actions/attest-build-provenance@v3
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/vec1/*
 
